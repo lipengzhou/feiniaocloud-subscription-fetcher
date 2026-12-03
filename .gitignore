@@ -1,0 +1,7 @@
+*.local
+.DS_Store
+node_modules/
+/dist/
+subscribe.yaml
+update-log.txt
+.subscribe-*.tmp

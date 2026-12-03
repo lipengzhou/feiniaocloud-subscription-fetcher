@@ -1,0 +1,21 @@
+{
+  "name": "feiniaocloud-subscription-fetcher",
+  "version": "1.0.0",
+  "description": "自动获取飞鸟云最新地址并更新本地订阅",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "serve": "node index.js",
+    "update": "node update-subscription.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "yaml": "^2.9.1"
+  }
+}
