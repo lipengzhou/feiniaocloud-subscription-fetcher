@@ -47,6 +47,11 @@ npm run update
 
 ## 订阅规则
 
+- 官网地址列表优先从
+  `https://cdn.jsdelivr.net/gh/feiniaoyun/feiniaoyun/README.md` 获取；
+  请求失败、超时、响应读取失败或列表中没有可用地址时，改用
+  `https://raw.githubusercontent.com/feiniaoyun/feiniaoyun/refs/heads/main/README.md`
+  重试一次。两个来源均失败时，本次更新失败并保留旧订阅。
 - 无文件：立即发起更新，等待生成后返回；更新失败返回 `503`。
 - 有文件且未过期：直接返回文件，不触发更新。
 - 有文件且已过期：发起更新并等待完成，成功返回新文件，失败返回旧文件。

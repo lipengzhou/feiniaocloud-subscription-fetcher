@@ -7,6 +7,7 @@ const { parseEnv } = require('node:util');
 const { parseDocument } = require('yaml');
 
 const README_URL = 'https://cdn.jsdelivr.net/gh/feiniaoyun/feiniaoyun/README.md';
+const FALLBACK_README_URL = 'https://raw.githubusercontent.com/feiniaoyun/feiniaoyun/refs/heads/main/README.md';
 const TIMEOUT_MS = 30_000;
 const EXCLUDED_URLS = new Set([
   'https://feiniaoyun.top',
@@ -72,6 +73,15 @@ async function request(fetchImpl, url, options, type, stage, timeoutMs) {
   } catch {
     throw new Error(signal.aborted ? timeoutMessage : `${stage}响应读取或解析失败`);
   }
+}
+
+async function fetchWebsiteUrls(readmeUrl, timeoutMs, fetchImpl) {
+  const markdown = await request(fetchImpl, readmeUrl, {
+    method: 'GET',
+  }, 'text', '获取官网列表', timeoutMs);
+  const urls = extractUrls(markdown);
+  if (urls.length === 0) throw new Error('官网列表中没有可尝试的地址');
+  return urls;
 }
 
 function validateClashSubscription(content) {
@@ -146,6 +156,7 @@ function formatTimestamp(date = new Date()) {
 async function run({
   directory = __dirname,
   readmeUrl = README_URL,
+  fallbackReadmeUrl = FALLBACK_README_URL,
   timeoutMs = TIMEOUT_MS,
   fetchImpl = globalThis.fetch,
   logger = console,
@@ -154,11 +165,13 @@ async function run({
 
   try {
     const credentials = await readCredentials(directory);
-    const markdown = await request(fetchImpl, readmeUrl, {
-      method: 'GET',
-    }, 'text', '获取官网列表', timeoutMs);
-    const urls = extractUrls(markdown);
-    if (urls.length === 0) throw new Error('官网列表中没有可尝试的地址');
+    let urls;
+    try {
+      urls = await fetchWebsiteUrls(readmeUrl, timeoutMs, fetchImpl);
+    } catch (error) {
+      logger.error(`${error.message}；改用 GitHub Raw 获取官网列表`);
+      urls = await fetchWebsiteUrls(fallbackReadmeUrl, timeoutMs, fetchImpl);
+    }
 
     for (const [index, baseUrl] of urls.entries()) {
       logger.log(`尝试地址 ${index + 1}/${urls.length}：${baseUrl}`);
