@@ -8,7 +8,7 @@ const path = require('node:path');
 const { parseEnv } = require('node:util');
 const { run } = require('./update-subscription');
 
-const BACKGROUND_UPDATE_INTERVAL_MS = 10 * 60 * 1000;
+const DEFAULT_CACHE_TTL_MINUTES = 10;
 
 function readLocalEnvFile(directory) {
   const envPath = path.join(directory, '.env.local');
@@ -51,10 +51,18 @@ function readServerConfig(directory) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('SERVE_PORT 必须是 1 到 65535 之间的整数');
   }
+  const cacheTtlMinutes = Number(
+    config.SERVE_CACHE_TTL_MINUTES?.trim() || DEFAULT_CACHE_TTL_MINUTES,
+  );
+  const cacheTtlMs = cacheTtlMinutes * 60 * 1000;
+  if (!Number.isFinite(cacheTtlMs) || cacheTtlMs <= 0) {
+    throw new Error('SERVE_CACHE_TTL_MINUTES 必须是大于 0 的有效分钟数');
+  }
   return {
     credentialHash: createHash('sha256').update(`${username}:${password}`, 'utf8').digest(),
     host: config.SERVE_HOST?.trim() || '127.0.0.1',
     port,
+    cacheTtlMs,
   };
 }
 
@@ -83,44 +91,51 @@ function createSubscriptionServer({
 } = {}) {
   if (config === null) return null;
   const subscriptionPath = path.join(directory, 'dist', 'subscribe.yaml');
-  const { credentialHash } = config;
+  const {
+    credentialHash,
+    cacheTtlMs = DEFAULT_CACHE_TTL_MINUTES * 60 * 1000,
+  } = config;
   let updatePromise = null;
-  let lastUpdateStartedAt = null;
 
-  function startUpdate({ background = false } = {}) {
+  function startUpdate() {
     if (updatePromise) return updatePromise;
-    const startedAt = now();
-    if (background && lastUpdateStartedAt !== null
-      && startedAt - lastUpdateStartedAt < BACKGROUND_UPDATE_INTERVAL_MS) {
-      return null;
-    }
-    // 发起时计时，任务失败后解除后台更新的冷却限制。
-    lastUpdateStartedAt = startedAt;
     updatePromise = Promise.resolve().then(() => runUpdate({ directory })).catch(() => {
       console.error('订阅更新任务执行失败');
       return false;
-    }).then((success) => {
-      if (!success) lastUpdateStartedAt = null;
-      return success;
     }).finally(() => {
       updatePromise = null;
     });
     return updatePromise;
   }
 
-  async function loadSubscription() {
+  async function readSubscription() {
+    // 从同一个文件句柄读取时间和内容，避免更新替换文件时两者不一致。
+    const file = await fs.open(subscriptionPath, 'r');
     try {
-      const content = await fs.readFile(subscriptionPath);
-      return { content, refreshInBackground: true };
+      const { mtimeMs } = await file.stat();
+      const content = await file.readFile();
+      return { content, mtimeMs };
+    } finally {
+      await file.close();
+    }
+  }
+
+  async function loadSubscription() {
+    let cachedSubscription;
+    try {
+      cachedSubscription = await readSubscription();
+      if (now() - cachedSubscription.mtimeMs < cacheTtlMs) {
+        return cachedSubscription.content;
+      }
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
 
     try {
       if (!await startUpdate()) throw new Error();
-      const content = await fs.readFile(subscriptionPath);
-      return { content, refreshInBackground: false };
+      return (await readSubscription()).content;
     } catch {
+      if (cachedSubscription) return cachedSubscription.content;
       const error = new Error('自动更新订阅失败');
       error.code = 'SUBSCRIPTION_UPDATE_FAILED';
       throw error;
@@ -154,12 +169,7 @@ function createSubscriptionServer({
 
     response.setTimeout(0);
     try {
-      const { content, refreshInBackground } = await loadSubscription();
-      if (refreshInBackground) {
-        response.once('finish', () => {
-          startUpdate({ background: true });
-        });
-      }
+      const content = await loadSubscription();
       response.writeHead(200, {
         'Content-Type': 'application/yaml; charset=utf-8',
         'Content-Length': content.length,
